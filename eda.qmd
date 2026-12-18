@@ -1,0 +1,408 @@
+---
+title: "EDA"
+name: "Kristian Meza"
+format: pdf
+execute:
+  echo: true
+  warning: false
+  message: false
+---
+
+```{r}
+library(tidyverse)
+library(gtsummary)
+library(performance)
+library(terra)
+library(sf)
+library(spdep)
+library(mgcv)
+library(ggspatial)
+library(gt)
+```
+
+```{r}
+#multiple linear regression model
+raster_df <- readRDS(here::here("data/RasterDataframe.rds"))
+raster_stack <- rast("data/raster_stack.tif")
+chico_boundary <- vect("data/chico_boundary.gpkg")
+ncell(raster_stack)
+```
+
+```{r}
+#ICAR
+#Selects the rasters I will use for my ICAR model and assigns it to a new object
+ICAR_rasters <- raster_stack[[c("LST", "NDVI", "NDBI", "Slope", "DEM")]]
+
+ICAR_landcover <- raster_stack[["NLCD Land Cover Class"]]
+
+#creates coarser rasters to mitigate computational cost
+#each new cell is represented by a 5x5 block of the original cells
+#the mean of the 5x5 is used for the aggregated cells
+#decreases the resolution from 30m to 150m
+ICAR_agg <- aggregate(ICAR_rasters, fact = 5, fun = mean, na.rm = TRUE)
+
+#aggregates the land cover raster using in order to classify the categories
+ICAR_landcover_agg <- aggregate(ICAR_landcover, fact = 5, fun = "modal",na.rm = TRUE)
+
+#combines the aggregated quantitative and categorical rasters
+ICAR_agg <- c(ICAR_agg, ICAR_landcover_agg)
+
+ncell(ICAR_agg)
+
+#determines the neighbors for each raster cell and stores it into a new object
+#uses the number of rows and columns to determine the neighbors
+#queen relationships allow for up to 8 neighbors for each cell
+ICAR_neighbors_all <- cell2nb(nrow(ICAR_agg), ncol(ICAR_agg), type = "queen")
+
+#converts the aggregated rasters into a dataframe
+#maintains the xy coordinates and the cell number
+#doesn't remove NA values yet to maintain the correct cell number
+ICAR_data_all <- as.data.frame(ICAR_agg, xy = TRUE, cells = TRUE, na.rm = FALSE)
+
+#factors and renames the NLCD Land Cover Class column into its distinct 
+#categories
+ICAR_data_all <- ICAR_data_all %>%
+  rename(Landcover = `NLCD Land Cover Class`) %>%
+  mutate(Landcover = factor(Landcover))
+
+#checks each row to determine which values are NA
+#stores whether each cell is valid or not into a new object
+true_cells <- ICAR_data_all %>%
+  select(LST, NDVI, NDBI, Slope, DEM, Landcover) %>%
+  complete.cases()
+
+#assigns the valid cells into a new object 
+ICAR_data <- ICAR_data_all %>%
+  filter(true_cells)
+
+nrow(ICAR_data)
+
+#keeps keeps the valid cells in car_neighbors_all
+#removes the cell neighbors in the list that are invalid
+ICAR_neighbors <- subset.nb(ICAR_neighbors_all, true_cells)
+
+#spatial weight is determined by the number of neighbors each cell has
+#the sum for each cells weights equals one
+ICAR_weights <- nb2listw(ICAR_neighbors, style = "W", zero.policy = TRUE)
+
+#gives a unique identifier for each entry in the neighbors list
+names(ICAR_neighbors) <- attr(ICAR_neighbors, "region.id")
+
+#creates a spatial ID for each raster cell by category
+#applies to its respective entry in the neighbor list
+#the indexing variable has to be factored
+ICAR_data <- ICAR_data %>%
+  mutate(ID = factor(attr(ICAR_neighbors, "region.id"), levels = names(ICAR_neighbors)))
+
+#mutates the the category of the land cover classes specifically
+#used for the sample statistics and visualization
+ICAR_data_EDA <- ICAR_data %>%
+  mutate(Landcover = case_when(
+      Landcover == "Evergreen Forest" ~ "Forest",
+      Landcover == "Pasture/Hay" ~ "Other",
+      Landcover == "Perennial Ice/Snow" ~ "Other",
+      Landcover == "Mixed Forest" ~ "Forest",
+      Landcover == "Barren Land" ~ "Other",
+      Landcover == "Deciduous Forest" ~ "Forest",
+      Landcover == "Emergent Herbaceous Wetlands" ~ "Other",
+      TRUE ~ as.character(Landcover)),
+    Landcover = factor(Landcover, levels = c(
+      "Open Water",
+      "Developed, High Intensity",
+      "Developed, Medium Intensity",
+      "Developed, Low Intensity",
+      "Developed, Open Space",
+      "Forest",
+      "Cultivated Crops",
+      "Grassland/Herbaceous",
+      "Shrub/Scrub",
+      "Woody Wetlands",
+      "Other"
+    ))
+  )
+
+saveRDS(ICAR_data_EDA, "data/ICAR_data_eda.rds")
+
+```
+
+```{r}
+#EDA
+#sample characteristics
+SampleCharacteristics <- ICAR_data_EDA %>%
+  select(LST, NDVI, DEM, Slope, Landcover) %>%
+  tbl_summary(statistic = list(
+    all_continuous() ~ "{mean} ({sd})",
+    all_categorical() ~ "{n} ({p}%)"),
+    label = list(
+      LST ~ "LST (°C)",
+      NDVI ~ "NDVI",
+      DEM ~ "Elevation (m)",
+      Slope ~ "Slope (°)",
+      Landcover ~ "Land Cover"))
+
+SampleCharacteristics
+
+SampleCharacteristics %>%
+  as_gt() %>%
+  gtsave("figures/samplecharacteristics.png")
+```
+
+```{r}
+#| fig-width: 8
+#| fig-height: 4
+
+#Scatter plots
+set.seed(8675309)
+
+ICAR_data_rand <- ICAR_data %>%
+  slice_sample(prop = 0.25)
+
+bivariate <- ggplot(ICAR_data_rand, aes(x = NDVI, y = LST)) +
+  geom_point(alpha = 0.5) +
+  geom_smooth() +
+  theme_classic() +
+  labs(x = "NDVI", y = "LST (°C)",
+    caption = "Figure 2: Relationship between NDVI and Observed LST \n Random 25% subsample of aggregated raster cells.") +
+  theme(plot.caption = element_text(hjust = 0.5))
+
+cor.test(ICAR_data$LST, ICAR_data$NDVI,method = "spearman")
+
+
+ggsave("figures/BivariatePlot.png", plot = bivariate, width = 8, height = 4)
+
+boxplots <- ICAR_data_EDA %>%
+  ggplot(aes(x = Landcover, y = LST)) +
+  geom_boxplot(outlier.size = 0.8) +
+  coord_flip() +
+  theme_classic() +
+  labs(x = "Land Cover", y = "LST (°C)", caption = "Figure 3: Observed LST distribution by Land Cover")+ 
+  theme(plot.caption = element_text(hjust = 0.5))
+
+boxplots
+
+ICAR_data %>%
+  landcover_function() %>%
+  group_by(Landcover) %>%
+  summarise(
+    n = n(),
+    Mean = mean(LST),
+    SD = sd(LST),
+    Median = median(LST),
+    Q1 = quantile(LST, 0.25),
+    Q3 = quantile(LST, 0.75),
+    IQR = IQR(LST),
+    Min = min(LST),
+    Max = max(LST)) %>%
+  arrange(desc(Median))
+
+saveRDS(ICAR_data, "data/ICAR_data.rds")
+
+
+ggsave("figures/boxplots.png", plot = boxplots, width = 8, height = 4)
+
+png("figures/NDVIpartialeffects.png", width = 8, height = 4.25, units = "in", res = 300)
+
+plot(ICAR_final, select = 1, shade = TRUE, seWithMean = TRUE,
+     xlab = "NDVI", ylab = "Partial effect on LST (°C)")
+abline(h = 0, lty = 2)
+
+dev.off()
+
+nd <- ICAR_data[c(1, 1), ]
+nd$NDVI <- c(0.2, 0.6)   # pick values within your data's range
+p <- predict(ICAR_final, newdata = nd, type = "terms")
+diff(p[, "s(NDVI)"])
+```
+
+
+```{r}
+ICAR_final <- gam(LST ~ s(NDVI, k = 5) +
+    Slope + DEM + Landcover +
+    s(ID, bs = "mrf", k = 1000, xt = list(nb = ICAR_neighbors)),
+    data = ICAR_data,
+    family = scat(),
+    method = "REML")
+
+summary(ICAR_final)
+
+ICAR_residuals <- residuals(ICAR_final, type = "response")
+
+ICAR_weights <- nb2listw(ICAR_neighbors, style = "W")
+
+moran.test(ICAR_residuals, ICAR_weights, zero.policy = TRUE)
+
+gam.check(ICAR_final)
+
+saveRDS(ICAR_final, "data/models/FinalICAR.rds")
+
+ICAR_final <- readRDS(here::here("data/models/FinalICAR.rds"))
+```
+
+
+```{r}
+#| fig-width: 10
+#| fig-height: 8
+
+ICAR_data$Predicted_LST <- fitted(ICAR_final)
+
+ICAR_map <- ggplot(ICAR_data, aes(x = x, y = y, fill = Predicted_LST)) + 
+  geom_tile() +
+  geom_sf(
+    data = st_as_sf(chico_boundary),
+    inherit.aes = FALSE,
+    fill = NA,
+    colour = "black",
+    linewidth = 1
+  ) +
+  coord_sf(crs = st_crs(32610),
+    default_crs = st_crs(32610),
+    datum = st_crs(4326)
+  ) +
+  labs(title = "ICAR Predicted Land Surface Temperature, Chico",
+       fill = "Predicted LST (°C)") +
+  scale_fill_gradientn(colours = c("darkgreen", "yellow", "red")) +
+  annotation_scale(location = "bl", plot_unit = "m", text_cex = 1.25) +
+  annotation_north_arrow(
+  location = "tl",
+  which_north = "true",
+  style = north_arrow_orienteering(),
+  height = unit(1.2, "cm"),
+  width = unit(1.2, "cm"),
+  pad_x = unit(1.5, "cm")) +
+  guides(fill = guide_colorbar(barheight = unit(5, "cm"),
+                               barwidth = unit(.5, "cm"))) +
+  theme(plot.title = element_text(size = 26, face = "bold"),
+    legend.title = element_text(size = 18),
+    legend.text = element_text(size = 18),
+    axis.title = element_blank(),
+    axis.text = element_blank(),
+    axis.ticks = element_blank(),
+    panel.background = element_blank(),
+    legend.position = "inside",
+    legend.position.inside = c(0.85, 0.2),
+    legend.background = element_blank())
+
+ICAR_map
+
+ggsave ("figures/ICAR_map.png", plot = ICAR_map, width = 10, height = 8)
+
+landcover_main <- ICAR_landcover %>%
+  as.data.frame(xy = TRUE, na.rm = TRUE) %>%
+  rename(Landcover = `NLCD Land Cover Class`) %>%
+  mutate(Landcover = case_when(
+      Landcover == "Evergreen Forest" ~ "Forest",
+      Landcover == "Pasture/Hay" ~ "Other",
+      Landcover == "Perennial Ice/Snow" ~ "Other",
+      Landcover == "Mixed Forest" ~ "Forest",
+      Landcover == "Barren Land" ~ "Other",
+      Landcover == "Deciduous Forest" ~ "Forest",
+      Landcover == "Emergent Herbaceous Wetlands" ~ "Other",
+      TRUE ~ as.character(Landcover)),
+    Landcover = factor(Landcover, levels = c(
+      "Open Water",
+      "Developed, High Intensity",
+      "Developed, Medium Intensity",
+      "Developed, Low Intensity",
+      "Developed, Open Space",
+      "Forest",
+      "Cultivated Crops",
+      "Grassland/Herbaceous",
+      "Shrub/Scrub",
+      "Woody Wetlands",
+      "Other"
+    ))
+  )
+
+saveRDS(landcover_main, "data/landcover_main.rds")
+
+
+landcover_map <- ggplot(landcover_main, aes(x = x, y = y, fill = Landcover)) +
+  geom_tile() + 
+  geom_sf(
+    data = st_as_sf(chico_boundary),
+    inherit.aes = FALSE,
+    fill = NA,
+    colour = "black",
+    linewidth = 1) +
+  coord_sf(crs = st_crs(32610), default_crs = st_crs(32610),datum = st_crs(4326)) +
+  scale_fill_manual(values = c(
+    "Open Water" = "#466B9F",
+    "Cultivated Crops" = "#AB6C28",
+    "Developed, High Intensity" = "#AB0000",
+    "Developed, Low Intensity" = "#D99282",
+    "Developed, Medium Intensity" = "#EB0000",
+    "Developed, Open Space" = "#DEC5C5",
+    "Forest" = "#1C5F2C",
+    "Grassland/Herbaceous" = "#DFDFC2",
+    "Other" = "#BDBDBD",
+    "Shrub/Scrub" = "#CCB879",
+    "Woody Wetlands" = "#B8D9EB")) + 
+  labs(title = "Land Cover Classification") +
+  annotation_scale(location = "bl", plot_unit = "m", text_cex = 1.25) +
+  annotation_north_arrow(
+  location = "tl",
+  which_north = "true",
+  style = north_arrow_orienteering(),
+  height = unit(1.2, "cm"),
+  width = unit(1.2, "cm"),
+  pad_x = unit(1.5, "cm")) +
+  theme(
+   plot.title = element_text(size = 26, face = "bold", hjust = 0.5),
+   legend.title = element_text(size = 12),
+    legend.text = element_text(size = 12),
+    axis.title = element_blank(),
+    axis.text = element_blank(),
+    axis.ticks = element_blank(),
+    panel.background = element_blank(),
+    legend.position = "inside",
+    legend.position.inside = c(0.915, 0.2),
+    legend.background = element_blank()
+    )
+landcover_map <- ggplot(landcover_main, aes(x = x, y = y, fill = Landcover)) +
+  geom_tile() + 
+  geom_sf(
+    data = st_as_sf(chico_boundary),
+    inherit.aes = FALSE,
+    fill = NA,
+    colour = "black",
+    linewidth = 1) +
+  coord_sf(crs = st_crs(32610), default_crs = st_crs(32610),datum = st_crs(4326)) +
+  scale_fill_manual(values = c(
+    "Open Water" = "#466B9F",
+    "Cultivated Crops" = "#AB6C28",
+    "Developed, High Intensity" = "#AB0000",
+    "Developed, Low Intensity" = "#D99282",
+    "Developed, Medium Intensity" = "#EB0000",
+    "Developed, Open Space" = "#DEC5C5",
+    "Forest" = "#1C5F2C",
+    "Grassland/Herbaceous" = "#DFDFC2",
+    "Other" = "#BDBDBD",
+    "Shrub/Scrub" = "#CCB879",
+    "Woody Wetlands" = "#B8D9EB")) + 
+  labs(title = "Land Cover Classification") +
+  annotation_scale(location = "bl", plot_unit = "m", text_cex = 1.25) +
+  annotation_north_arrow(
+  location = "tl",
+  which_north = "true",
+  style = north_arrow_orienteering(),
+  height = unit(1.2, "cm"),
+  width = unit(1.2, "cm"),
+  pad_x = unit(1.5, "cm")) +
+  theme(
+   plot.title = element_text(size = 26, face = "bold", hjust = 0.5),
+   legend.title = element_text(size = 12),
+    legend.text = element_text(size = 12),
+    axis.title = element_blank(),
+    axis.text = element_blank(),
+    axis.ticks = element_blank(),
+    panel.background = element_blank(),
+    legend.position = "inside",
+    legend.position.inside = c(0.915, 0.2),
+    legend.background = element_blank()
+    )
+
+landcover_map
+landcover_map
+
+ggsave ("figures/landcover_map.png", plot = landcover_map, width = 10, height = 8)
+```

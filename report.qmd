@@ -1,0 +1,253 @@
+---
+title: "Spatial Modeling of Land Surface Temperature Using Environmental Predictors in Chico, California"
+format:
+  pdf:
+    echo: false
+  html:
+    echo: true
+---
+
+## Introduction
+
+  Considering Chico’s high summer temperatures, understanding which physical landscape characteristics are associated with land surface temperature (LST) may allow for improved identification of regions that warrant heat mitigation planning. As opposed to surface air temperature (SAT), LST describes the temperature conditions of the Earth’s surface itself at a particular location and is influenced by physical characteristics such as elevation and surface albedo (NASA, 2018). Chico’s varied landscape, consisting of dry foothills, urban development, riparian forests, and cultivated land, provides a suitable landscape for examining the spatial variation of LST. Through techniques such as implementing urban green space, urban heat effects can be significantly mitigated, particularly during summer daytime (Li et al., 2025). However, one of the prominent difficulties of spatial modelling is the management of spatial autocorrelation, which can influence estimated relationships between geographic features (Zhou et al., 2017). Therefore, this study uses a spatial regression model, accounting for spatial autocorrelation, to examine how land cover, vegetation (NDVI), elevation, and slope are associated with LST.
+
+## Data Source
+
+  The spectral and thermal raster data were sourced from the United States Geological Survey (USGS) from their Landsat 9 Collection 2 Level-2 imagery. The scene was captured at 11:45 AM PDT on July 14th, 2025, when the daily maximum air temperature was 95° F, according to AccuWeather. The native resolution of the spectral data is 30m; however, the thermal data’s native resolution was 100m and was preprocessed into a 30m grid. The digital elevation model (DEM) was provided by the California Air Resources Board from their HARP Digital Elevation Model Files dataset, with a resolution of 30m. The land cover raster was sourced from the Multi-Resolution Land Characteristics Consortium in their NLCD 2025 Annual Landcover Subset dataset, with a resolution of 30m. The Chico, California, shapefile was provided by the California State Geoportal, from the California Cities Boundaries and Identifiers dataset. 
+
+  Rasters themselves are two-dimensional grids, but once converted to a dataframe, each row for the raster represents an x, y coordinate containing the elevation, thermal, spectral, or land cover data for each raster pixel. The Chico shapefile is a vector polygon that defines the city’s extent. The datasets were originally collected or compiled for environmental monitoring or administrative purposes, including surface observation, land cover monitoring, government mapping, etc. All of the data were downloaded from each organization’s respective websites for analysis.
+
+## Data Preparation
+
+To derive the Normalized Difference Vegetation Index (NDVI), a remote sensing indicator for vegetation health, the red and near-infrared (NIR) bands were selected for analysis and cleaning. Any raw pixel signatures outside of 7273 and 43636 are considered outside of the data’s valid range and thus classified as NA (USGS, 2026). Then the raw spectral bands needed to be scaled by a factor of 0.0000275 with an additive offset of -0.2 to decode the reflectance into meaningful values (USGS, 2026). NDVI is then derived through a band math equation: (NIR - R) / (NIR + R). The thermal data is scaled by a factor of 0.00341802 with an additive offset of 149, then subtracted by 273.15 to be converted to degrees Celsius. NDVI and LST were added to a raster stack using the c() function to streamline further data manipulation.
+
+The California Cities Boundaries and Identifiers dataset contains the administrative boundaries for every city in California; Chico was filtered by its CDTFA identifier, then assigned to a new datafame. The Chico dataframe boundary was then converted to a SpatVector using vect() and reprojected to align with the same projected coordinate reference system (WGS 84 / UTM Zone 10N) as the raster files utilizing the project() function and the information stored in its vector geometry column. The original Chico boundary contains an additional small piece of geometry southwest of the main polygon extent, which was separated using disagg(). The area for each polygon was calculated, and the one with the largest area was selected and assigned to a new SpatVector using expanse() and which.max(). 
+
+The land cover raster and the DEM were in a different coordinate system than the NDVI and LST and needed to be reprojected in order to align. The DEM is made up of quantitative data, thus reprojected using bilinear interpolation whereas the land cover raster is categorical and used nearest neighbor. The terrain() function was used to attain the slope information in degrees from the DEM. Now that all of the rasters and the shapefile are in the same coordinate system, NDVI, LST, Slope, Elevation, and land cover were all cropped and masked to fit within the Chico boundary. The Normalized Difference Built-up Index (NDBI) was processed as well but omitted from further analysis as it showed high multicollinearity with NDVI. Additionally, the DEM, slope, and land cover were added to the raster stack using the same c() function. This portion of data management was computationally demanding, so the raster stack and the Chico boundary are now saved to the data folder. 
+
+The raster stack was loaded into a new QMD and assigned to a new raster multilayer, excluding NDBI and land cover, as land cover needs to be separated into its own raster layer for aggregation. The original raster files contained 228624 cells (including NA values outside of the Chico boundary), and it was too resource-intensive to run the spatial model with such a large number of cells. In order to mitigate the computational demand, the rasters were aggregated by a factor of five applied to the rows and columns, changing the resolution from 30m to 150m. The mean of the original 25 cells for each raster layer was used to determine the new cell values for the quantitative raster, but a modal method was used for the categorical one. All rasters were then combined into a single raster multilayer.
+
+The spatial model requires a neighbors list that specifies each raster’s neighboring cells to account for the spatial autocorrelation. The cell2nb() function uses the number of rows and columns from a raster to identify neighboring cells. Queen neighbors, where each cell can have up to eight neighbors, were implemented as opposed to rook because LST behaves continuously over a surface and is not restricted to cells that only border its edges. 
+
+The aggregated raster stack is then converted to a dataframe, retaining its x and y values, grid position identifier, and NA values to maintain the cell position list so each dataframe observation corresponds with its respective neighbors in the list. The land cover variable was renamed for ease and converted to a factor so the spatial model treats the land cover classes as separate categories. The complete.cases() function assigns a logical indicator for each observation on whether it has any missing values. Those that are determined to be FALSE are filtered out, while the subset.nb() function removes their corresponding entries and relationships in the neighbors list. Therefore, the cleaned dataframe and neighbors list contain the same 4,325 raster cells while maintaining the spatial neighborhood established through queen neighbors. The spatial weights were created using nb2listw() with row standardization, where the weights of each cell's neighbors sum to one. Each cell’s spatial identifier was recovered from the neighbor list using attr() and assigned to its respective observation in the dataframe using mutate. They are then converted into a factor in order for the spatial model to recognize each observation’s neighborhood relationships. The weights were later used in order to test for spatial autocorrelation using Moran’s I.
+
+A separate land cover dataframe was created for exploratory data analysis where many of the classifications were combined into broader categories to allow for easier interpretation of tables and figures. The original landcover classes were maintained for the spatial model. The case_when() function combined three forest classifications into a single forest category, and any leftover categories not prominent within the Chico boundary were assigned to other. The factor() function was used to specify the order of the classifications for the legend. 
+
+## Analysis methods
+
+Descriptive statistics of NDVI, slope, elevation in meters, land cover, and observed LST were created to gather a quantitative understanding of the landscape’s physical characteristics. The summary table includes the mean and standard deviation for the quantitative variables, whereas the frequencies and percentages of land cover categories were provided.
+
+ To determine the relationship between NDVI, the spatial model’s primary predictor, and LST, a scatter plot was created with NDVI as the response variable and LST in (°C) as the dependent. Considering that there are 4,325 observations, a random 25% subset was created using slice_sample() to improve visualization. The scatter plot included a nonlinear smoothed trendline to show the potential nonlinear relationship between the two. A Spearman's rank test will be used to determine strength of the relationship
+
+Following the general workflow of Pebesma and Bivand (2023), a generalized additive model (GAM) was selected as there was strong evidence of a nonlinear relationship between NDVI and LST. In order to account for the spatial autocorrelation, an intrinsic conditional autoregressive (ICAR) spatial effect was included in the GAM model through a Markov random field (MRF) smooth term. The ICAR model manages the data’s spatial dependence by incorporating the neighborhood relationships between cells to show similar spatial effects. The added spatial effect allows the model to account for the spatial variation in LST unexplained by the predictors (Pebesma & Bivand, 2023). The GAM-ICAR model used NDVI, land cover, slope, and elevation to predict LST within Chico’s city limits. A smooth term was assigned to NDVI with a basis dimension of 5 to account for the strong non-linear relationship between NDVI and LST. The ICAR spatial effect included a smoothing term as well, with a basis dimension of 1000. A scaled Student’s t distribution was implemented to reduce the heavy tails in the model residuals. A restricted maximum likelihood (REML) smoothing method was incorporated as well. 
+
+The GAM-ICAR model was evaluated by its adjusted R², percentage of deviance explained, and Moran's I. Model diagnostics included a Q-Q plot, residual histogram, and the residuals against fitted values.
+
+## Results
+
+## Univariate Summaries
+
+Observed LST had a mean value of 49.6°C (SD = 4.7). The study area exhibited a mean NDVI of 0.36 (SD = 0.14), which is in the moderate range according to the USGS (2018). The average elevation was 98 (SD = 77). The most prevalent land cover categories within the study area were developed, low intensity (30%), followed by grassland/herbaceous (28%) and developed, medium intensity (26%). The least prevalent land cover categories were forest (0.5%), other (0.1%), and open water (0.1%). Figure 1 shows a map of Chico’s combined land cover classes at 30 m resolution.
+
+```{r}
+#| message: false
+#| warning: false
+library(tidyverse)
+library(gtsummary)
+library(performance)
+library(terra)
+library(sf)
+library(spdep)
+library(mgcv)
+library(ggspatial)
+library(gt)
+
+ICAR_data_EDA <- readRDS(here::here("data/ICAR_data_eda.rds"))
+ICAR_neighbors <- readRDS(here::here("data/models/ICAR_neighbors.rds"))
+landcover_main <- readRDS(here::here("data/landcover_main.rds"))
+ICAR_data <- readRDS(here::here("data/ICAR_data.rds"))
+chico_boundary <- vect("data/chico_boundary.gpkg")
+ICAR_final <- readRDS(here::here("data/models/FinalICAR.rds"))
+
+
+SampleCharacteristics <- ICAR_data_EDA %>%
+  select(LST, NDVI, DEM, Slope, Landcover) %>%
+  tbl_summary(statistic = list(
+    all_continuous() ~ "{mean} ({sd})",
+    all_categorical() ~ "{n} ({p}%)"),
+    label = list(
+      LST ~ "LST (°C)",
+      NDVI ~ "NDVI",
+      DEM ~ "Elevation (m)",
+      Slope ~ "Slope (°)",
+      Landcover ~ "Land Cover"
+    )
+  )
+
+SampleCharacteristics
+```
+
+```{r}
+#| message: false
+#| warning: false
+#| fig-width: 10
+#| fig-height: 8
+
+#| fig-cap: "Land cover of Chico, CA (30m grid cells)"
+
+
+landcover_map <- ggplot(landcover_main, aes(x = x, y = y, fill = Landcover)) +
+  geom_tile() + 
+  geom_sf(
+    data = st_as_sf(chico_boundary),
+    inherit.aes = FALSE,
+    fill = NA,
+    colour = "black",
+    linewidth = 1) +
+  coord_sf(crs = st_crs(32610), default_crs = st_crs(32610),datum = st_crs(4326)) +
+  scale_fill_manual(values = c(
+    "Open Water" = "#466B9F",
+    "Cultivated Crops" = "#AB6C28",
+    "Developed, High Intensity" = "#AB0000",
+    "Developed, Low Intensity" = "#D99282",
+    "Developed, Medium Intensity" = "#EB0000",
+    "Developed, Open Space" = "#DEC5C5",
+    "Forest" = "#1C5F2C",
+    "Grassland/Herbaceous" = "#DFDFC2",
+    "Other" = "#BDBDBD",
+    "Shrub/Scrub" = "#CCB879",
+    "Woody Wetlands" = "#B8D9EB")) + 
+  labs(title = "Land Cover Classification") +
+  annotation_scale(location = "bl", plot_unit = "m", text_cex = 1.25) +
+  annotation_north_arrow(
+  location = "tl",
+  which_north = "true",
+  style = north_arrow_orienteering(),
+  height = unit(1.2, "cm"),
+  width = unit(1.2, "cm"),
+  pad_x = unit(1.5, "cm")) +
+  theme(
+   plot.title = element_text(size = 26, face = "bold", hjust = 0.5),
+   legend.title = element_text(size = 12),
+    legend.text = element_text(size = 12),
+    axis.title = element_blank(),
+    axis.text = element_blank(),
+    axis.ticks = element_blank(),
+    panel.background = element_blank(),
+    legend.position = "inside",
+    legend.position.inside = c(0.915, 0.2),
+    legend.background = element_blank()
+    )
+
+landcover_map
+
+```
+
+Figure 2 exhibits a strong, negative, nonlinear relationship between NDVI and observed LST; areas with greater vegetation greenness generally experience lower surface temperature values. A Spearman’s rank correlation coefficient of -0.847 (p-value < 0.001) supports a strong negative correlation between NDVI and observed LST.
+
+```{r}
+#| message: false
+#| warning: false
+
+#| fig-cap: "Figure 2: Relationship between NDVI and Observed LST"
+set.seed(8675309)
+
+ICAR_data_rand <- ICAR_data %>%
+  slice_sample(prop = 0.25)
+
+bivariate <- ggplot(ICAR_data_rand, aes(x = NDVI, y = LST)) +
+  geom_point(alpha = 0.5) +
+  geom_smooth() +
+  theme_classic() +
+  labs(x = "NDVI", y = "LST (°C)",
+    caption = "Random 25% subsample of aggregated raster cells.")
+
+bivariate
+
+cor.test(ICAR_data$LST, ICAR_data$NDVI,method = "spearman")
+```
+The land cover category that exhibited the highest median LST was Other (58.2°C), followed by grassland/herbaceous (54.6°C) and cultivated crops (53.7°C). The categories that had the lowest median surface temperatures were woody wetlands, open water, and forests (Figure 3). Median LST exhibited greater values as development intensity increased, with values ranging from 46.9°C for Developed, low intensity to 50.2°C for developed, high intensity. Developed open space exhibited the greatest variability, with an IQR of 7.6°C. Grassland and cultivated crops showed higher median LST compared to the developed categories (Figure 3).
+
+```{r}
+#| fig-cap: "Observed LST distribution by Land Cover"
+boxplots <- ICAR_data_EDA %>%
+  ggplot(aes(x = Landcover, y = LST)) +
+  geom_boxplot(outlier.size = 0.8) +
+  coord_flip() +
+  theme_classic() +
+  labs(x = "Land Cover", y = "LST (°C)") + 
+  theme(plot.caption = element_text(hjust = 0.5))
+
+
+boxplots
+```
+NDVI had a significant negative, nonlinear association with LST (edf = 3.94, p-value < 0.001). Holding all other predictors constant, higher NDVI values were associated with lower predicted LST. Areas with NDVI of 0.5 are about 4.98°C cooler on average than areas with NDVI of 0.2 (Figure 4).
+
+```{r}
+#| fig-cap: "Partial effect of NDVI on LST"
+plot(ICAR_final, select = 1, shade = TRUE, seWithMean = TRUE,
+     xlab = "NDVI", ylab = "Partial effect on LST (°C)")
+abline(h = 0, lty = 2)
+```
+When holding all other predictors constant an increase of 10° in slope decreases LST by 0.46°C while an increase of 10m in elevation increases LST by 0.31°C. All the land cover categories exhibited a statistically significant (p-value < 0.001) positive coefficient relative to open water. The adjusted R2 is 0.97 with an explained deviance of 89.9%. No statistically significant spatial autocorrelation was detected (Moran’s I = 0.0081, p = 0.144). Higher LST temperatures were concentrated in areas with greater urban development or limited green vegetation (Figure 5)
+
+
+```{r}
+#| message: false
+#| warning: false
+#| fig-width: 10
+#| fig-height: 8
+#| fig-cap: "ICAR predicted LST Model (150m grid cells)"
+ICAR_data$Predicted_LST <- fitted(ICAR_final)
+
+ICAR_map <- ggplot(ICAR_data, aes(x = x, y = y, fill = Predicted_LST)) + 
+  geom_tile() +
+  geom_sf(
+    data = st_as_sf(chico_boundary),
+    inherit.aes = FALSE,
+    fill = NA,
+    colour = "black",
+    linewidth = 1
+  ) +
+  coord_sf(crs = st_crs(32610),
+    default_crs = st_crs(32610),
+    datum = st_crs(4326)
+  ) +
+  labs(title = "ICAR Predicted Land Surface Temperature, Chico",
+       fill = "Predicted LST (°C)") +
+  scale_fill_gradientn(colours = c("darkgreen", "yellow", "red")) +
+  annotation_scale(location = "bl", plot_unit = "m", text_cex = 1.25) +
+  annotation_north_arrow(
+  location = "tl",
+  which_north = "true",
+  style = north_arrow_orienteering(),
+  height = unit(1.2, "cm"),
+  width = unit(1.2, "cm"),
+  pad_x = unit(1.5, "cm")) +
+  guides(fill = guide_colorbar(barheight = unit(5, "cm"),
+                               barwidth = unit(.5, "cm"))) +
+  theme(plot.title = element_text(size = 26, face = "bold"),
+    legend.title = element_text(size = 18),
+    legend.text = element_text(size = 18),
+    axis.title = element_blank(),
+    axis.text = element_blank(),
+    axis.ticks = element_blank(),
+    panel.background = element_blank(),
+    legend.position = "inside",
+    legend.position.inside = c(0.85, 0.2),
+    legend.background = element_blank())
+
+ICAR_map
+
+summary(ICAR_final)
+
+ICAR_residuals <- residuals(ICAR_final, type = "response")
+
+ICAR_weights <- nb2listw(ICAR_neighbors, style = "W")
+
+moran.test(ICAR_residuals, ICAR_weights, zero.policy = TRUE)
+
+
+```
+
+
