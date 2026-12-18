@@ -112,9 +112,7 @@ stack_raster <- c(
   slope_chico,
   landcover_chico)
 
-names(stack_raster) <- c(
-  "NDVI", "NDBI", "LST", "DEM", "Slope", "Landcover"
-)
+names(stack_raster) <- c("NDVI", "NDBI", "LST", "DEM", "Slope", "Landcover")
 
 raster_df <- as.data.frame(stack_raster, xy = TRUE, na.rm = TRUE)
 ```

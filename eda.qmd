@@ -81,6 +81,9 @@ nrow(ICAR_data)
 #removes the cell neighbors in the list that are invalid
 ICAR_neighbors <- subset.nb(ICAR_neighbors_all, true_cells)
 
+saveRDS(ICAR_neighbors, "data/models/ICAR_neighbors.rds")
+
+
 #spatial weight is determined by the number of neighbors each cell has
 #the sum for each cells weights equals one
 ICAR_weights <- nb2listw(ICAR_neighbors, style = "W", zero.policy = TRUE)
@@ -106,7 +109,7 @@ ICAR_data_EDA <- ICAR_data %>%
       Landcover == "Deciduous Forest" ~ "Forest",
       Landcover == "Emergent Herbaceous Wetlands" ~ "Other",
       TRUE ~ as.character(Landcover)),
-    Landcover = factor(Landcover, levels = c(
+      Landcover = factor(Landcover, levels = c(
       "Open Water",
       "Developed, High Intensity",
       "Developed, Medium Intensity",
@@ -117,9 +120,9 @@ ICAR_data_EDA <- ICAR_data %>%
       "Grassland/Herbaceous",
       "Shrub/Scrub",
       "Woody Wetlands",
-      "Other"
-    ))
-  )
+      "Other")
+      )
+    )
 
 saveRDS(ICAR_data_EDA, "data/ICAR_data_eda.rds")
 
@@ -161,8 +164,7 @@ bivariate <- ggplot(ICAR_data_rand, aes(x = NDVI, y = LST)) +
   geom_point(alpha = 0.5) +
   geom_smooth() +
   theme_classic() +
-  labs(x = "NDVI", y = "LST (°C)",
-    caption = "Figure 2: Relationship between NDVI and Observed LST \n Random 25% subsample of aggregated raster cells.") +
+  labs(x = "NDVI", y = "LST (°C)") +
   theme(plot.caption = element_text(hjust = 0.5))
 
 cor.test(ICAR_data$LST, ICAR_data$NDVI,method = "spearman")
@@ -252,12 +254,10 @@ ICAR_map <- ggplot(ICAR_data, aes(x = x, y = y, fill = Predicted_LST)) +
     inherit.aes = FALSE,
     fill = NA,
     colour = "black",
-    linewidth = 1
-  ) +
+    linewidth = 1) +
   coord_sf(crs = st_crs(32610),
     default_crs = st_crs(32610),
-    datum = st_crs(4326)
-  ) +
+    datum = st_crs(4326)) +
   labs(title = "ICAR Predicted Land Surface Temperature, Chico",
        fill = "Predicted LST (°C)") +
   scale_fill_gradientn(colours = c("darkgreen", "yellow", "red")) +
@@ -269,8 +269,7 @@ ICAR_map <- ggplot(ICAR_data, aes(x = x, y = y, fill = Predicted_LST)) +
   height = unit(1.2, "cm"),
   width = unit(1.2, "cm"),
   pad_x = unit(1.5, "cm")) +
-  guides(fill = guide_colorbar(barheight = unit(5, "cm"),
-                               barwidth = unit(.5, "cm"))) +
+  guides(fill = guide_colorbar(barheight = unit(5, "cm"), barwidth = unit(.5, "cm"))) +
   theme(plot.title = element_text(size = 26, face = "bold"),
     legend.title = element_text(size = 18),
     legend.text = element_text(size = 18),
@@ -358,50 +357,7 @@ landcover_map <- ggplot(landcover_main, aes(x = x, y = y, fill = Landcover)) +
     legend.position.inside = c(0.915, 0.2),
     legend.background = element_blank()
     )
-landcover_map <- ggplot(landcover_main, aes(x = x, y = y, fill = Landcover)) +
-  geom_tile() + 
-  geom_sf(
-    data = st_as_sf(chico_boundary),
-    inherit.aes = FALSE,
-    fill = NA,
-    colour = "black",
-    linewidth = 1) +
-  coord_sf(crs = st_crs(32610), default_crs = st_crs(32610),datum = st_crs(4326)) +
-  scale_fill_manual(values = c(
-    "Open Water" = "#466B9F",
-    "Cultivated Crops" = "#AB6C28",
-    "Developed, High Intensity" = "#AB0000",
-    "Developed, Low Intensity" = "#D99282",
-    "Developed, Medium Intensity" = "#EB0000",
-    "Developed, Open Space" = "#DEC5C5",
-    "Forest" = "#1C5F2C",
-    "Grassland/Herbaceous" = "#DFDFC2",
-    "Other" = "#BDBDBD",
-    "Shrub/Scrub" = "#CCB879",
-    "Woody Wetlands" = "#B8D9EB")) + 
-  labs(title = "Land Cover Classification") +
-  annotation_scale(location = "bl", plot_unit = "m", text_cex = 1.25) +
-  annotation_north_arrow(
-  location = "tl",
-  which_north = "true",
-  style = north_arrow_orienteering(),
-  height = unit(1.2, "cm"),
-  width = unit(1.2, "cm"),
-  pad_x = unit(1.5, "cm")) +
-  theme(
-   plot.title = element_text(size = 26, face = "bold", hjust = 0.5),
-   legend.title = element_text(size = 12),
-    legend.text = element_text(size = 12),
-    axis.title = element_blank(),
-    axis.text = element_blank(),
-    axis.ticks = element_blank(),
-    panel.background = element_blank(),
-    legend.position = "inside",
-    legend.position.inside = c(0.915, 0.2),
-    legend.background = element_blank()
-    )
 
-landcover_map
 landcover_map
 
 ggsave ("figures/landcover_map.png", plot = landcover_map, width = 10, height = 8)

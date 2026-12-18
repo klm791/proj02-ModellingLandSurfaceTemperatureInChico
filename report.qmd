@@ -23,9 +23,9 @@ To derive the Normalized Difference Vegetation Index (NDVI), a remote sensing in
 
 The California Cities Boundaries and Identifiers dataset contains the administrative boundaries for every city in California; Chico was filtered by its CDTFA identifier, then assigned to a new datafame. The Chico dataframe boundary was then converted to a SpatVector using vect() and reprojected to align with the same projected coordinate reference system (WGS 84 / UTM Zone 10N) as the raster files utilizing the project() function and the information stored in its vector geometry column. The original Chico boundary contains an additional small piece of geometry southwest of the main polygon extent, which was separated using disagg(). The area for each polygon was calculated, and the one with the largest area was selected and assigned to a new SpatVector using expanse() and which.max(). 
 
-The land cover raster and the DEM were in a different coordinate system than the NDVI and LST and needed to be reprojected in order to align. The DEM is made up of quantitative data, thus reprojected using bilinear interpolation whereas the land cover raster is categorical and used nearest neighbor. The terrain() function was used to attain the slope information in degrees from the DEM. Now that all of the rasters and the shapefile are in the same coordinate system, NDVI, LST, Slope, Elevation, and land cover were all cropped and masked to fit within the Chico boundary. The Normalized Difference Built-up Index (NDBI) was processed as well but omitted from further analysis as it showed high multicollinearity with NDVI. Additionally, the DEM, slope, and land cover were added to the raster stack using the same c() function. This portion of data management was computationally demanding, so the raster stack and the Chico boundary are now saved to the data folder. 
+The land cover raster and the DEM were in a different coordinate system than NDVI and LST and needed to be reprojected in order to align. The DEM is made up of quantitative data, thus reprojected using bilinear interpolation whereas the land cover raster is categorical and used nearest neighbor. The terrain() function was used to attain the slope information in degrees from the DEM. Now that all of the rasters and the shapefile are in the same coordinate system, NDVI, LST, Slope, Elevation, and land cover were all cropped and masked to fit within the Chico boundary. The Normalized Difference Built-up Index (NDBI) was processed as well but omitted from further analysis as it showed high multicollinearity with NDVI. Additionally, the DEM, slope, and land cover were added to the raster stack using the same c() function. This portion of data management was computationally demanding, so the raster stack and the Chico boundary are now saved to the data folder. 
 
-The raster stack was loaded into a new QMD and assigned to a new raster multilayer, excluding NDBI and land cover, as land cover needs to be separated into its own raster layer for aggregation. The original raster files contained 228624 cells (including NA values outside of the Chico boundary), and it was too resource-intensive to run the spatial model with such a large number of cells. In order to mitigate the computational demand, the rasters were aggregated by a factor of five applied to the rows and columns, changing the resolution from 30m to 150m. The mean of the original 25 cells for each raster layer was used to determine the new cell values for the quantitative raster, but a modal method was used for the categorical one. All rasters were then combined into a single raster multilayer.
+The raster stack was loaded into a new QMD and assigned to a new raster multilayer, excluding NDBI and land cover, as land cover needs to be separated into its own raster layer for aggregation. The original raster files contained 228624 cells (including NA values outside of the Chico boundary), and it was too resource-intensive to run the spatial model with such a large number of cells. In order to mitigate the computational demand, the rasters were aggregated by a factor of five applied to the rows and columns, changing the resolution from 30m to 150m. The mean of the original 5 x 5 cells for each raster layer was used to determine the new cell values for the quantitative raster, but a modal method was used for the categorical one. All rasters were then combined into a single raster multilayer.
 
 The spatial model requires a neighbors list that specifies each raster’s neighboring cells to account for the spatial autocorrelation. The cell2nb() function uses the number of rows and columns from a raster to identify neighboring cells. Queen neighbors, where each cell can have up to eight neighbors, were implemented as opposed to rook because LST behaves continuously over a surface and is not restricted to cells that only border its edges. 
 
@@ -37,9 +37,9 @@ A separate land cover dataframe was created for exploratory data analysis where 
 
 Descriptive statistics of NDVI, slope, elevation in meters, land cover, and observed LST were created to gather a quantitative understanding of the landscape’s physical characteristics. The summary table includes the mean and standard deviation for the quantitative variables, whereas the frequencies and percentages of land cover categories were provided.
 
- To determine the relationship between NDVI, the spatial model’s primary predictor, and LST, a scatter plot was created with NDVI as the response variable and LST in (°C) as the dependent. Considering that there are 4,325 observations, a random 25% subset was created using slice_sample() to improve visualization. The scatter plot included a nonlinear smoothed trendline to show the potential nonlinear relationship between the two. A Spearman's rank test will be used to determine strength of the relationship
+ To determine the relationship between NDVI, the spatial model’s primary predictor, and LST, a scatter plot was created with NDVI as the response variable and LST in (°C) as the dependent. Considering that there are 4,325 observations, a random 25% subset was created using slice_sample() to improve visualization. The scatter plot included a nonlinear smoothed trendline to show the potential nonlinear relationship between the two. A Spearman's rank test will be used to determine strength of the relationship.
 
-Following the general workflow of Pebesma and Bivand (2023), a generalized additive model (GAM) was selected as there was strong evidence of a nonlinear relationship between NDVI and LST. In order to account for the spatial autocorrelation, an intrinsic conditional autoregressive (ICAR) spatial effect was included in the GAM model through a Markov random field (MRF) smooth term. The ICAR model manages the data’s spatial dependence by incorporating the neighborhood relationships between cells to show similar spatial effects. The added spatial effect allows the model to account for the spatial variation in LST unexplained by the predictors (Pebesma & Bivand, 2023). The GAM-ICAR model used NDVI, land cover, slope, and elevation to predict LST within Chico’s city limits. A smooth term was assigned to NDVI with a basis dimension of 5 to account for the strong non-linear relationship between NDVI and LST. The ICAR spatial effect included a smoothing term as well, with a basis dimension of 1000. A scaled Student’s t distribution was implemented to reduce the heavy tails in the model residuals. A restricted maximum likelihood (REML) smoothing method was incorporated as well. 
+Following the general workflow of Pebesma and Bivand (2023), a generalized additive model (GAM) was selected as there was strong evidence of a nonlinear relationship between NDVI and LST. In order to account for the spatial autocorrelation, an intrinsic conditional autoregressive (ICAR) spatial effect was included in the GAM model through a Markov random field (MRF) smooth term. The ICAR model manages the data’s spatial dependence by incorporating the neighborhood relationships between cells that show similar spatial effects. The added spatial effect allows the model to account for the spatial variation in LST unexplained by the predictors (Pebesma & Bivand, 2023). The GAM-ICAR model used NDVI, land cover, slope, and elevation to predict LST within Chico’s city limits. A smooth term was assigned to NDVI with a basis dimension of 5 to account for the strong non-linear relationship between NDVI and LST. The ICAR spatial effect included a smoothing term as well, with a basis dimension of 1000. A scaled Student’s t distribution was implemented to reduce the heavy tails in the model residuals. A restricted maximum likelihood (REML) smoothing method was incorporated as well. 
 
 The GAM-ICAR model was evaluated by its adjusted R², percentage of deviance explained, and Moran's I. Model diagnostics included a Q-Q plot, residual histogram, and the residuals against fitted values.
 
@@ -47,7 +47,7 @@ The GAM-ICAR model was evaluated by its adjusted R², percentage of deviance exp
 
 ## Univariate Summaries
 
-Observed LST had a mean value of 49.6°C (SD = 4.7). The study area exhibited a mean NDVI of 0.36 (SD = 0.14), which is in the moderate range according to the USGS (2018). The average elevation was 98 (SD = 77). The most prevalent land cover categories within the study area were developed, low intensity (30%), followed by grassland/herbaceous (28%) and developed, medium intensity (26%). The least prevalent land cover categories were forest (0.5%), other (0.1%), and open water (0.1%). Figure 1 shows a map of Chico’s combined land cover classes at 30 m resolution.
+Observed LST had a mean value of 49.6°C (SD = 4.7). The study area exhibited a mean NDVI of 0.36 (SD = 0.14), which is in the moderate range according to the USGS (2018). The average elevation was 98m (SD = 77). The most prevalent land cover categories within the study area were developed, low intensity (30%), followed by grassland/herbaceous (28%) and developed, medium intensity (26%). The least prevalent land cover categories were forest (0.5%), other (0.1%), and open water (0.1%). Figure 1 shows a map of Chico’s combined land cover classes at a 30 m resolution.
 
 ```{r}
 #| message: false
@@ -92,10 +92,7 @@ SampleCharacteristics
 #| warning: false
 #| fig-width: 10
 #| fig-height: 8
-
 #| fig-cap: "Land cover of Chico, CA (30m grid cells)"
-
-
 landcover_map <- ggplot(landcover_main, aes(x = x, y = y, fill = Landcover)) +
   geom_tile() + 
   geom_sf(
@@ -148,8 +145,7 @@ Figure 2 exhibits a strong, negative, nonlinear relationship between NDVI and ob
 ```{r}
 #| message: false
 #| warning: false
-
-#| fig-cap: "Figure 2: Relationship between NDVI and Observed LST"
+#| fig-cap: "Relationship between NDVI and Observed LST"
 set.seed(8675309)
 
 ICAR_data_rand <- ICAR_data %>%
@@ -166,7 +162,7 @@ bivariate
 
 cor.test(ICAR_data$LST, ICAR_data$NDVI,method = "spearman")
 ```
-The land cover category that exhibited the highest median LST was Other (58.2°C), followed by grassland/herbaceous (54.6°C) and cultivated crops (53.7°C). The categories that had the lowest median surface temperatures were woody wetlands, open water, and forests (Figure 3). Median LST exhibited greater values as development intensity increased, with values ranging from 46.9°C for Developed, low intensity to 50.2°C for developed, high intensity. Developed open space exhibited the greatest variability, with an IQR of 7.6°C. Grassland and cultivated crops showed higher median LST compared to the developed categories (Figure 3).
+The land cover category that exhibited the highest median LST was Other (58.2°C), followed by grassland/herbaceous (54.6°C) and cultivated crops (53.7°C). The categories that had the lowest median surface temperatures were woody wetlands, open water, and forests (Figure 3). Median LST exhibited greater values as development intensity increased, with values ranging from 46.9°C for developed, low intensity to 50.2°C for developed, high intensity. Developed open space exhibited the greatest variability, with an IQR of 7.6°C. Grassland and cultivated crops showed higher median LST compared to the developed categories (Figure 3).
 
 ```{r}
 #| fig-cap: "Observed LST distribution by Land Cover"
@@ -189,15 +185,14 @@ plot(ICAR_final, select = 1, shade = TRUE, seWithMean = TRUE,
      xlab = "NDVI", ylab = "Partial effect on LST (°C)")
 abline(h = 0, lty = 2)
 ```
-When holding all other predictors constant an increase of 10° in slope decreases LST by 0.46°C while an increase of 10m in elevation increases LST by 0.31°C. All the land cover categories exhibited a statistically significant (p-value < 0.001) positive coefficient relative to open water. The adjusted R2 is 0.97 with an explained deviance of 89.9%. No statistically significant spatial autocorrelation was detected (Moran’s I = 0.0081, p = 0.144). Higher LST temperatures were concentrated in areas with greater urban development or limited green vegetation (Figure 5)
-
+The topographic predictors exhibited statistically significant associations with LST, and when holding all other predictors constant, an increase of 10° in slope decreases LST by 0.46°C, while an increase of 10m in elevation increases LST by 0.31°C. All the land cover categories exhibited a statistically significant (p-value < 0.001) positive coefficient relative to open water. The model exhibited a strong fit, as the adjusted R² is 0.97 with an explained deviance of 89.9%. No statistically significant spatial autocorrelation was detected (Moran’s I = 0.0081, p = 0.144); therefore, the data’s spatial dependence was accounted for. Generally, higher LST temperatures were concentrated in areas with greater urban development or limited green vegetation (Figure 5). The regions that showed the greatest predicted LST were the foothills, the airport, and grasslands in the southeastern portion of the city. Contrastingly, the regions that exhibited the lowest predicted LST values were Lower Bidwell Park, Upper Bidwell Park, and the city’s southwestern neighborhoods.
 
 ```{r}
 #| message: false
 #| warning: false
 #| fig-width: 10
 #| fig-height: 8
-#| fig-cap: "ICAR predicted LST Model (150m grid cells)"
+#| fig-cap: "ICAR predicted LST(°C) Model (150m grid cells)"
 ICAR_data$Predicted_LST <- fitted(ICAR_final)
 
 ICAR_map <- ggplot(ICAR_data, aes(x = x, y = y, fill = Predicted_LST)) + 
@@ -246,8 +241,83 @@ ICAR_residuals <- residuals(ICAR_final, type = "response")
 ICAR_weights <- nb2listw(ICAR_neighbors, style = "W")
 
 moran.test(ICAR_residuals, ICAR_weights, zero.policy = TRUE)
+```
+The model residuals on the Q-Q plot closely follow the reference line with some slight deviations at the tails (Figure 6). There doesn’t appear to be a strong pattern in the residuals vs. linear prediction plot, with most of the residuals dispersed around zero (Figure 6). However, there seems to be greater residual variability from 40°C to 55°C. There does not appear to be strong evidence of clear heteroskedasticity within the residuals. The histogram shows a roughly normal-appearing distribution with a few unusually large residuals (Figure 6). The response vs. fitted values plot shows that the model reasonably predicts the observed LST values (Figure 6). The model was able to fully converge after 8 iterations. The NDVI smooth had a k-index of 0.99 (p-value < 0.25), indicating that a basis dimension of 5 was acceptable. The spatial smooth for the ICAR component was considered accurate as well, considering the low Moran’s I that was produced.
 
+```{r}
+#| fig-width: 8
+#| fig-height: 6
+#| fig-cap: "GAM-ICAR Model Diagnostics"
+par(mfrow = c(2, 2))
 
+gam.check(ICAR_final)
+
+par(mfrow = c(1, 1))
+```
+Overall, the GAM-ICAR model appears to have explained most of the spatial variation of LST within Chico; however, some small pockets of clustering residuals remained (Figure 7). The model seems to have more extreme overpredictions of LST than underpredictions. However, the residuals aren’t concerningly large, and the model doesn’t show evidence of clear spatial bias.
+
+```{r}
+#| message: false
+#| warning: false
+#| fig-width: 10
+#| fig-height: 8
+#| fig-cap: "GAM-ICAR Residuals (150m grid cells)"
+ICAR_data$Residuals <- residuals(ICAR_final, type = "response")
+
+residual_map <- ggplot(ICAR_data, aes(x = x, y = y, fill = Residuals)) + 
+  geom_tile() +
+  geom_sf(
+    data = st_as_sf(chico_boundary),
+    inherit.aes = FALSE,
+    fill = NA,
+    colour = "black",
+    linewidth = 1) +
+  coord_sf(crs = st_crs(32610),
+    default_crs = st_crs(32610),
+    datum = st_crs(4326)) +
+  labs(title = "GAM-ICAR Residuals, Chico",
+       fill = "Residuals (°C)") +
+  scale_fill_gradient2(low = "blue", mid = "white", high = "red", midpoint = 0) +
+  annotation_scale(location = "bl", plot_unit = "m", text_cex = 1.25) +
+  annotation_north_arrow(
+  location = "tl",
+  which_north = "true",
+  style = north_arrow_orienteering(),
+  height = unit(1.2, "cm"),
+  width = unit(1.2, "cm"),
+  pad_x = unit(1.5, "cm")) +
+  guides(fill = guide_colorbar(barheight = unit(5, "cm"), barwidth = unit(.5, "cm"))) +
+  theme(plot.title = element_text(size = 26, face = "bold"),
+    legend.title = element_text(size = 18),
+    legend.text = element_text(size = 18),
+    axis.title = element_blank(),
+    axis.text = element_blank(),
+    axis.ticks = element_blank(),
+    panel.background = element_blank(),
+    legend.position = "inside",
+    legend.position.inside = c(0.85, 0.2),
+    legend.background = element_blank())
+
+residual_map
 ```
 
+## Conclusion
+
+Chico’s LST spatial variation was significantly associated with thatNDVI, land cover, and topography. The absence of a statistically significant spatial autocorrelation value suggests that the ICAR model accounted for the scene's spatial dependence. Areas with minimal green vegetation and greater urban development exhibited higher temperatures than regions with dense, green vegetation. However, it was found that grasslands and cultivated crops exhibited greater LST values than the urban development categories within Chico. This is potentially a result of the Landsat image being collected during Summer months, when the grasslands become dormant, resulting in large swaths of hot, dry land. Additionally, the cultivated land category represents land use rather than land cover. It’s highly likely that while a portion of land is categorized as cultivated, it may have been a barren plot when the image was collected; thus, the observed LST would be greater than one would expect for agricultural land. The negative, non-linear relationship between NDVI and LST, after accounting for the other predictors and spatial autocorrelation, exhibited a greater cooling effect at higher NDVI values. Topography also contributed to the LST distribution, as steeper slopes were associated with lower LST and higher elevations were associated with marginally greater LST. The positive association between elevation and LST is likely a result of the model incorporating the dry foothills where relatively high LST was observed. The GAM-ICAR model is considered a strong fit for the study area, providing evidence that physical land characteristics, including NDVI, elevation, slope, and land cover, are associated with LST. 
+
+## Recommendations
+
+The city of Chico should consider implementing more green space in developed regions exhibiting low NDVI and higher values of LST. NDVI’s negative, non-linear association with LST provides evidence that increasing a region’s vegetation greenness may mitigate excess urban heat. Drought-tolerant vegetation should take priority considering the city’s lengthy dry period, resulting from its Mediterranean climate. While this GAM-ICAR model provided sufficient LST modelling at a coarser resolution, in order to identify the localized regions that could benefit from heat mitigation planning, a model incorporating more nuanced predictors at a finer scale may produce improved results.
+
+## Limitations
+
+The most prominent limitations include the temporal period, the native resolution mismatch, the land cover classification method, raster aggregation, and predictive ability in an independent environment. The research relies on a single scene taken during summer rather than incorporating a wider temporal period. Although the thermal raster is provided at a 30m resolution, it is natively 100m and was preprocessed by the USGS, where it was then converted to 30m. The raster aggregation to a 150m resolution obscured the landscape's finer details and prevented modeling at a localized scale. Additionally, the modal method of aggregating the land cover likely overgeneralized much of the landscape, consequently smoothing over local variations. The open water category in particular was affected, as smaller bodies of water were likely absorbed into the surrounding landscape. Additionally, the cells that were classified as open water potentially included the surrounding land as well, possibly increasing the LST to unlikely values. Finally, the model is yet to be implemented in an environment outside of the study area; therefore, its predictive ability in an independent region is yet to be tested.
+
+## Ethics and Privacy
+
+All of the data is publicly available and obtained directly from each dataset’s respective government agency. Additionally, the data does not contain any personally identifiable information. It was processed and analyzed using standard remote sensing techniques and workflows.
+
+## AI discolsure
+
+ChatGPT was incorporated for code debugging, particularly at the model-fitting phase. If existing code failed to run or produced clearly incorrect results, ChatGPT was provided with a snippet of code to aid in identifying potential issues and occasionally proposed improvements that were accompanied by a corresponding source. I then decided whether or not to include the LLM’s additions. The raw data was not provided to the LLM, as it only had access to lines of code I specifically provided for debugging purposes. I largely followed what I set out in my proposal; however, I periodically included ChatGPT’s recommendations for improving my existing code.
 
